@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use crate::domain::entity::{ChatEvent, Question, QuestionOption, RateWindow};
+use crate::domain::entity::{ChatEvent, ModelOption, Question, QuestionOption, RateWindow};
 
 pub fn encode_user_message(text: &str) -> String {
     json!({
@@ -67,6 +67,35 @@ pub fn encode_control_error(request_id: &str, message: &str) -> String {
         "response": { "subtype": "error", "request_id": request_id, "error": message }
     })
     .to_string()
+}
+
+/// 세션 설정·명령·모델 목록을 묻는 `initialize` 제어 요청.
+pub fn encode_initialize(request_id: &str) -> String {
+    json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } }).to_string()
+}
+
+/// `initialize` 응답 줄이면 모델 목록. 다른 줄이면 None.
+/// `resolvedModel` 이 있으면 (2.1.3xx~) 실제 id 로 바꾸고, 같은 id 는 처음 것만 남긴다.
+/// `default` 는 다른 항목과 겹치고 옛 CLI 에서는 무엇인지 알 수 없어 뺀다.
+pub fn decode_models(line: &str, request_id: &str) -> Option<Vec<ModelOption>> {
+    let value = serde_json::from_str::<Value>(line).ok()?;
+    if value["type"] != "control_response" || value["response"]["request_id"] != request_id {
+        return None;
+    }
+    let mut models: Vec<ModelOption> = Vec::new();
+    for model in value["response"]["response"]["models"].as_array().into_iter().flatten() {
+        let alias = str_of(&model["value"]);
+        if alias.is_empty() || alias == "default" {
+            continue;
+        }
+        let id = model["resolvedModel"].as_str().filter(|s| !s.is_empty()).map_or(alias.clone(), String::from);
+        if models.iter().any(|m| m.id == id) {
+            continue;
+        }
+        let name = model["displayName"].as_str().filter(|s| !s.is_empty()).map_or(alias, String::from);
+        models.push(ModelOption { id, name });
+    }
+    Some(models)
 }
 
 /// stdout 한 줄을 대화 이벤트로 바꾼다. 화면에 필요 없는 줄은 빈 Vec.
@@ -276,6 +305,24 @@ fn str_of(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initialize_response_lists_resolved_models_without_default_or_duplicates() {
+        let models = r#"[
+            {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},
+            {"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"},
+            {"value":"fable","resolvedModel":"claude-fable-6-2","displayName":"Fable 6.2"},
+            {"value":"claude-opus-5-5","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"},
+            {"value":"haiku","displayName":"Haiku"}]"#;
+        let line = format!(
+            r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"m1","response":{{"models":{models}}}}}}}"#
+        );
+        let decoded = decode_models(&line, "m1").unwrap();
+        let pairs: Vec<(&str, &str)> = decoded.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+        assert_eq!(pairs, vec![("claude-opus-5-5", "Opus 5.5"), ("claude-fable-6-2", "Fable 6.2"), ("haiku", "Haiku")]);
+        assert_eq!(decode_models(&line, "other"), None);
+        assert_eq!(decode_models(r#"{"type":"system","subtype":"init"}"#, "m1"), None);
+    }
 
     #[test]
     fn encodes_a_user_message_line() {

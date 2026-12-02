@@ -7,7 +7,15 @@ import type { TerminalPaths } from "./TerminalPaths";
 /**
  * 사용자가 settings.json 을 직접 편집할 수 있으므로 빠진 필드는 기본값으로 채운다.
  */
-export type Settings = { claudePath: string | null, projects: Array<ProjectEntry>, models: Array<string>, 
+export type Settings = { claudePath: string | null, projects: Array<ProjectEntry>, 
+/**
+ * 모델 드롭다운 목록. 1.1.3 부터 연결된 claude CLI 에서 받아 와 덮어쓴다.
+ */
+models: Array<string>, 
+/**
+ * 모델 id → 표시 이름. CLI 에서 받아 온 것만 있다. (1.1.3)
+ */
+modelNames: { [key in string]?: string }, 
 /**
  * 1.1.0 까지 마지막으로 쓴 모델을 전역으로 저장하던 값. 1.1.1 부터는 읽지 않는다 (기본은 언제나 Opus).
  */

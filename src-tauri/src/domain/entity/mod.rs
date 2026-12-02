@@ -13,7 +13,7 @@ pub mod viewer;
 pub use chat::{ChatEvent, Question, QuestionOption, RateWindow};
 pub use git::{GitBranch, GitChange, GitChangeKind, GitCommit, GitDiff, GitOverview};
 pub use terminal::{TerminalKind, TerminalPaths, TerminalSession};
-pub use claude_binary::{ClaudeBinary, ClaudeSource};
+pub use claude_binary::{ClaudeBinary, ClaudeSource, ModelOption};
 pub use error::AppError;
 pub use fs_node::{FsKind, FsNode};
 pub use project::Project;

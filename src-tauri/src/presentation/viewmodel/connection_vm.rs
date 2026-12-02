@@ -19,6 +19,12 @@ pub fn connection_set_manual(state: State<'_, AppState>, path: String) -> Result
     connection::set_claude_manual(&*state.binaries, &*state.settings, &path)
 }
 
+/// 연결된 CLI 에서 모델 목록을 다시 받아 저장하고 바뀐 설정을 돌려준다. CLI 를 잠깐 띄우므로 몇 초 걸린다.
+#[tauri::command(async)]
+pub fn models_refresh(state: State<'_, AppState>) -> Result<Settings, AppError> {
+    connection::refresh_models(&*state.binaries, &*state.settings)
+}
+
 /// 모델 목록, 선택한 모델 등 프론트가 그리는 데 필요한 설정.
 #[tauri::command(async)]
 pub fn settings_get(state: State<'_, AppState>) -> Settings {

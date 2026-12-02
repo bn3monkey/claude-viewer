@@ -4,7 +4,7 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, X } from "lucide-react";
 import type { ChatEvent } from "../../generated/entity/ChatEvent";
-import { modelFor, useConnectionVM } from "../../viewmodel/useConnectionVM";
+import { modelFor, modelLabel, useConnectionVM } from "../../viewmodel/useConnectionVM";
 import { findSession, useProjectVM } from "../../viewmodel/useProjectVM";
 import { compactStep, summarizeUsage, useSessionVM } from "../../viewmodel/useSessionVM";
 import { useSubagentVM } from "../../viewmodel/useSubagentVM";
@@ -37,6 +37,8 @@ export function SessionPanel() {
   const treeRoot = useTreeVM((s) => s.root);
   const settings = useConnectionVM((s) => s.settings);
   const rememberModel = useConnectionVM((s) => s.rememberModel);
+  const refreshModels = useConnectionVM((s) => s.refreshModels);
+  const refreshingModels = useConnectionVM((s) => s.refreshingModels);
   // 아직 보내지 않은 모델 선택. 세션마다 따로 둔다.
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [permissionMode, setPermissionMode] = useState<string | null | undefined>(undefined);
@@ -195,18 +197,29 @@ export function SessionPanel() {
               <span>모델</span>
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
-                  <button className="icon">
-                    {currentModel} <ChevronDown size={12} />
+                  <button className="icon" title={currentModel}>
+                    {modelLabel(settings, currentModel)} <ChevronDown size={12} />
                   </button>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content className="menu" align="start">
                     {settings?.models.map((m) => (
-                      <DropdownMenu.Item key={m} className="it" onSelect={() => session && setPicked((p) => ({ ...p, [session.id]: m }))}>
-                        {m}
+                      <DropdownMenu.Item key={m} className="it" title={m} onSelect={() => session && setPicked((p) => ({ ...p, [session.id]: m }))}>
+                        {modelLabel(settings, m)}
                         {m === currentModel && <span className="k">✓</span>}
                       </DropdownMenu.Item>
                     ))}
+                    <DropdownMenu.Separator className="sep" />
+                    <DropdownMenu.Item
+                      className="it"
+                      disabled={refreshingModels}
+                      onSelect={(e) => {
+                        e.preventDefault();
+                        void refreshModels();
+                      }}
+                    >
+                      {refreshingModels ? "모델 목록 받는 중…" : "모델 목록 새로 고침"}
+                    </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>

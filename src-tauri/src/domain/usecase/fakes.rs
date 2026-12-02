@@ -6,7 +6,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
 
 use crate::domain::entity::{
-    AppError, ChatEvent, FsKind, FsNode, GitBranch, GitChange, GitCommit, ProjectEntry, Settings, TextContent,
+    AppError, ChatEvent, FsKind, FsNode, GitBranch, GitChange, GitCommit, ModelOption, ProjectEntry, Settings,
+    TextContent,
 };
 use crate::domain::repository::{
     ClaudeBinaryRepository, ClaudeCandidate, ClaudeProcessRepository, ClipboardRepository,
@@ -24,9 +25,12 @@ pub fn meta(id: &str, title: &str, looks_running: bool) -> SessionLogMeta {
     }
 }
 
+#[derive(Default)]
 pub struct FakeBinaries {
     pub candidates: Vec<ClaudeCandidate>,
     pub working: Vec<String>,
+    /// list_models 가 돌려줄 목록. None 이면 실패.
+    pub models: Option<Vec<ModelOption>>,
 }
 
 impl ClaudeBinaryRepository for FakeBinaries {
@@ -39,6 +43,9 @@ impl ClaudeBinaryRepository for FakeBinaries {
         } else {
             Err(AppError::Process("실행 실패".into()))
         }
+    }
+    fn list_models(&self, _path: &str) -> Result<Vec<ModelOption>, AppError> {
+        self.models.clone().ok_or_else(|| AppError::Process("모델 목록 실패".into()))
     }
 }
 

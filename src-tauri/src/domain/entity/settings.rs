@@ -76,7 +76,10 @@ impl Default for ProjectEntry {
 pub struct Settings {
     pub claude_path: Option<String>,
     pub projects: Vec<ProjectEntry>,
+    /// 모델 드롭다운 목록. 1.1.3 부터 연결된 claude CLI 에서 받아 와 덮어쓴다.
     pub models: Vec<String>,
+    /// 모델 id → 표시 이름. CLI 에서 받아 온 것만 있다. (1.1.3)
+    pub model_names: BTreeMap<String, String>,
     /// 1.1.0 까지 마지막으로 쓴 모델을 전역으로 저장하던 값. 1.1.1 부터는 읽지 않는다 (기본은 언제나 Opus).
     pub selected_model: String,
     /// 세션 id → 그 세션에서 마지막으로 쓴 모델. (1.1.1)
@@ -106,6 +109,7 @@ impl Default for Settings {
             models: ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
                 .map(String::from)
                 .to_vec(),
+            model_names: BTreeMap::new(),
             selected_model: "claude-opus-5-5".into(),
             session_models: BTreeMap::new(),
             project_models: BTreeMap::new(),

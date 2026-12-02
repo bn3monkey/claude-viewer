@@ -47,6 +47,7 @@ pub fn run() {
             connection_vm::connection_find_auto,
             connection_vm::connection_set_manual,
             connection_vm::settings_get,
+            connection_vm::models_refresh,
             project_vm::project_list,
             project_vm::project_open,
             project_vm::project_close,
