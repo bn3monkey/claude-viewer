@@ -100,6 +100,12 @@ pub enum ChatEvent {
         /// 이번 턴에 쓴 모델 중 가장 큰 컨텍스트 창. 모르면 0.
         context_window: f64,
     },
+    /// Remote Control 상태가 바뀌었다. 켜졌으면 claude.ai / 모바일 앱에서 열 주소가 온다.
+    RemoteControl {
+        enabled: bool,
+        url: Option<String>,
+        error: Option<String>,
+    },
     Exited {
         code: Option<i32>,
         aborted: bool,

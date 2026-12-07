@@ -6,6 +6,10 @@ import type { TerminalKind } from "./TerminalKind";
  */
 export type TerminalSession = { id: string, kind: TerminalKind, 
 /**
- * 실행한 파일
+ * 실행한 파일 (셸·claude 명령이면 그 작업 폴더)
  */
-path: string, };
+path: string, 
+/**
+ * 탭 이름. None 이면 프론트가 파일 이름과 터미널 종류로 만든다.
+ */
+title: string | null, };

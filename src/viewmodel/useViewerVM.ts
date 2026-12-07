@@ -110,7 +110,7 @@ type ViewerVM = {
   dismissDefinitions: () => void;
 };
 
-const TERMINAL_LABEL = { cmd: "cmd", powerShell: "PowerShell", gitBash: "git bash", macTerminal: "Terminal" } as const;
+const TERMINAL_LABEL = { cmd: "cmd", powerShell: "PowerShell", gitBash: "git bash", macTerminal: "Terminal", claude: "Claude" } as const;
 
 const tabKey = (r: ViewerRequest, extra?: Extra) => {
   if (extra?.terminal) return `terminal|${extra.terminal.id}`;
@@ -132,7 +132,7 @@ function makeTab(request: ViewerRequest, extra?: Extra): ViewerTab {
   const name = extra?.web
     ? webName(request.path, extra.web.title)
     : extra?.terminal
-      ? `${baseName(request.path)} · ${TERMINAL_LABEL[extra.terminal.kind]}`
+      ? (extra.terminal.title ?? `${baseName(request.path)} · ${TERMINAL_LABEL[extra.terminal.kind]}`)
       : extra?.diff?.commit
         ? `${baseName(request.path)} @${extra.diff.commit.slice(0, 7)}`
         : baseName(request.path);

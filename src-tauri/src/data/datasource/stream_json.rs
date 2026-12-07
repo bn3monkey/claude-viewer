@@ -69,6 +69,37 @@ pub fn encode_control_error(request_id: &str, message: &str) -> String {
     .to_string()
 }
 
+/// 돌고 있는 세션에 Remote Control 을 켜거나 끈다 (VS Code 의 `/remote-control` 과 같은 요청).
+pub fn encode_remote_control(request_id: &str, enabled: bool) -> String {
+    json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "remote_control", "enabled": enabled } })
+        .to_string()
+}
+
+/// control_response 줄이면 그 request_id.
+pub fn control_response_id(line: &str) -> Option<String> {
+    let value = serde_json::from_str::<Value>(line).ok()?;
+    (value["type"] == "control_response").then(|| str_of(&value["response"]["request_id"]))
+}
+
+/// remote_control 요청의 응답. 켜기에 성공하면 `session_url` 이 온다.
+pub fn decode_remote_control_response(line: &str, enabled: bool) -> ChatEvent {
+    let value = serde_json::from_str::<Value>(line).unwrap_or_default();
+    let response = &value["response"];
+    let error = |message: String| ChatEvent::RemoteControl { enabled: false, url: None, error: Some(message) };
+    if response["subtype"] != "success" {
+        let message = response["error"].as_str().filter(|s| !s.is_empty()).unwrap_or("Remote Control 요청이 거절되었습니다.");
+        // 끄기가 실패해도 꺼진 것으로 본다.
+        return if enabled { error(message.to_string()) } else { ChatEvent::RemoteControl { enabled: false, url: None, error: None } };
+    }
+    if !enabled {
+        return ChatEvent::RemoteControl { enabled: false, url: None, error: None };
+    }
+    match response["response"]["session_url"].as_str().filter(|s| !s.is_empty()) {
+        Some(url) => ChatEvent::RemoteControl { enabled: true, url: Some(url.to_string()), error: None },
+        None => error("Remote Control 주소를 받지 못했습니다.".into()),
+    }
+}
+
 /// 세션 설정·명령·모델 목록을 묻는 `initialize` 제어 요청.
 pub fn encode_initialize(request_id: &str) -> String {
     json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } }).to_string()
@@ -109,6 +140,19 @@ pub fn decode_line(line: &str) -> Vec<ChatEvent> {
             model: str_of(&value["model"]),
         }],
         Some("assistant") | Some("user") => decode_message(&value),
+        // 연결된 Remote Control 이 끊겼다.
+        Some("system") if value["subtype"] == "bridge_state" => match value["state"].as_str() {
+            Some(state @ ("failed" | "policy_disabled")) => vec![ChatEvent::RemoteControl {
+                enabled: false,
+                url: None,
+                error: Some(if state == "policy_disabled" {
+                    "조직 정책으로 Remote Control 이 꺼졌습니다.".into()
+                } else {
+                    "Remote Control 연결이 끊겼습니다.".into()
+                }),
+            }],
+            _ => Vec::new(),
+        },
         Some("control_request") if value["request"]["subtype"] == "can_use_tool" => {
             let request = &value["request"];
             if request["tool_name"] == "AskUserQuestion" {
@@ -426,6 +470,34 @@ mod tests {
     fn malformed_questions_fall_back_to_a_permission_request() {
         let request = r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":"?"}}}"#;
         assert!(matches!(decode_line(request)[0], ChatEvent::PermissionRequest { .. }));
+    }
+
+    #[test]
+    fn remote_control_round_trip() {
+        let request: Value = serde_json::from_str(&encode_remote_control("rc1", true)).unwrap();
+        assert_eq!(request["request"]["subtype"], "remote_control");
+        assert_eq!(request["request"]["enabled"], true);
+
+        let ok = r#"{"type":"control_response","response":{"subtype":"success","request_id":"rc1","response":{"session_url":"https://claude.ai/code/s1","bridge_session_id":"b1"}}}"#;
+        assert_eq!(control_response_id(ok).as_deref(), Some("rc1"));
+        assert_eq!(
+            decode_remote_control_response(ok, true),
+            ChatEvent::RemoteControl { enabled: true, url: Some("https://claude.ai/code/s1".into()), error: None }
+        );
+        let failed = r#"{"type":"control_response","response":{"subtype":"error","request_id":"rc1","error":"not logged in"}}"#;
+        assert_eq!(
+            decode_remote_control_response(failed, true),
+            ChatEvent::RemoteControl { enabled: false, url: None, error: Some("not logged in".into()) }
+        );
+        assert_eq!(
+            decode_remote_control_response(failed, false),
+            ChatEvent::RemoteControl { enabled: false, url: None, error: None }
+        );
+        assert_eq!(control_response_id(r#"{"type":"user"}"#), None);
+
+        let dropped = r#"{"type":"system","subtype":"bridge_state","state":"failed"}"#;
+        assert!(matches!(decode_line(dropped).as_slice(), [ChatEvent::RemoteControl { enabled: false, .. }]));
+        assert!(decode_line(r#"{"type":"system","subtype":"bridge_state","state":"connected"}"#).is_empty());
     }
 
     #[test]

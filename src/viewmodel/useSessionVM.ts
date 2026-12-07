@@ -16,6 +16,12 @@ export type SendArgs = {
   attachedFile: string | null;
 };
 
+/** 세션별 Remote Control 상태. 프로세스가 끝나면 꺼진다. */
+export type RemoteControlState =
+  | { status: "off"; error?: string }
+  | { status: "connecting" }
+  | { status: "on"; url: string };
+
 type SessionVM = {
   /** 세션별 대화. 처음 볼 때 로그를 읽고, 이후 실시간 이벤트를 덧붙인다. */
   events: Record<string, ChatEvent[]>;
@@ -23,6 +29,7 @@ type SessionVM = {
   live: Record<string, boolean>;
   /** 아직 답하지 않은 권한 요청·질문 id. 세션별. */
   pending: Record<string, string[]>;
+  remote: Record<string, RemoteControlState>;
   /** 가장 최근에 받은 사용량 창 (계정 단위라 세션과 무관). */
   rateWindows: RateWindow[] | null;
   /** 세션별로 아직 보내지 않은 입력. settings.json 에 저장해 앱을 다시 켜도 남는다. */
@@ -40,12 +47,15 @@ type SessionVM = {
   /** answers: [질문, 답] 쌍. 건너뛰기는 respondPermission(…, false, null). */
   answerQuestion: (sessionId: string, requestId: string, input: string, answers: [string, string][]) => Promise<void>;
   abort: (sessionId: string) => Promise<void>;
+  /** 이 세션을 claude.ai / 모바일 앱에서 이어 쓸 수 있게 연결하거나 끊는다. */
+  setRemoteControl: (args: Omit<SendArgs, "text" | "attachedFile"> & { enabled: boolean }) => Promise<void>;
 };
 
 export const useSessionVM = create<SessionVM>((set, get) => ({
   events: {},
   live: {},
   pending: {},
+  remote: {},
   rateWindows: null,
   drafts: {},
   compactAsked: {},
@@ -94,7 +104,21 @@ export const useSessionVM = create<SessionVM>((set, get) => ({
   },
 
   abort: async (sessionId) => void (await call("session_abort", { sessionId })),
+
+  setRemoteControl: async (args) => {
+    const { sessionId, enabled } = args;
+    // 켜면 프로세스가 떠서 실시간 이벤트가 오므로 로그를 다시 읽지 않는다.
+    set({ live: { ...get().live, [sessionId]: true } });
+    setRemote(sessionId, enabled ? { status: "connecting" } : { status: "off" });
+    const ok = await call("session_remote_control", args);
+    if (ok === undefined && enabled) setRemote(sessionId, { status: "off" });
+  },
 }));
+
+function setRemote(sessionId: string, state: RemoteControlState) {
+  const { remote } = useSessionVM.getState();
+  useSessionVM.setState({ remote: { ...remote, [sessionId]: state } });
+}
 
 /** 타이핑이 잠시 멈추면 저장한다. 비운 입력(Commit 후)은 바로 저장한다. */
 const draftTimers = new Map<string, number>();
@@ -121,6 +145,10 @@ function append(id: string, event: ChatEvent) {
   if (event.kind === "permissionRequest" || event.kind === "question") setPending(id, (ids) => [...ids, event.requestId]);
   // 프로세스가 끝나면 답할 수 없으므로 남은 요청을 지운다.
   if (event.kind === "exited" || event.kind === "result") setPending(id, () => []);
+  if (event.kind === "remoteControl") {
+    setRemote(id, event.enabled && event.url ? { status: "on", url: event.url } : { status: "off", error: event.error ?? undefined });
+  }
+  if (event.kind === "exited" && useSessionVM.getState().remote[id]?.status !== "off") setRemote(id, { status: "off" });
 
   const { events } = useSessionVM.getState();
   // 아직 열어 보지 않은 세션은 나중에 로그로 한꺼번에 읽는다.

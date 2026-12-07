@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, ExternalLink, Radio, X } from "lucide-react";
 import type { ChatEvent } from "../../generated/entity/ChatEvent";
 import { modelFor, modelLabel, useConnectionVM } from "../../viewmodel/useConnectionVM";
 import { findSession, useProjectVM } from "../../viewmodel/useProjectVM";
 import { compactStep, summarizeUsage, useSessionVM } from "../../viewmodel/useSessionVM";
 import { useSubagentVM } from "../../viewmodel/useSubagentVM";
 import { useTreeVM } from "../../viewmodel/useTreeVM";
+import { call } from "../../viewmodel/invoke";
 import { LinkBase, LinkOpenTarget } from "../viewer/Markdown";
 import { AgentTabs, SubagentSummary } from "./AgentTabs";
 import { ChatItem } from "./ChatItem";
@@ -32,7 +33,8 @@ export function SessionPanel() {
   const project = projects.find((p) => p.root === selection?.root);
   const events = useSessionVM((s) => (session ? s.events[session.id] : undefined)) ?? EMPTY;
   const rateWindows = useSessionVM((s) => s.rateWindows);
-  const { ensureLoaded, send, compact, abort } = useSessionVM();
+  const { ensureLoaded, send, compact, abort, setRemoteControl } = useSessionVM();
+  const remote = useSessionVM((s) => (session ? s.remote[session.id] : undefined)) ?? { status: "off" as const };
   const selectedFile = useTreeVM((s) => s.selectedFile);
   const treeRoot = useTreeVM((s) => s.root);
   const settings = useConnectionVM((s) => s.settings);
@@ -89,6 +91,17 @@ export function SessionPanel() {
     rememberModel(project.root, session.id, currentModel);
   };
 
+  const toggleRemote = () => {
+    if (!session || !project) return;
+    void setRemoteControl({
+      root: project.root,
+      sessionId: session.id,
+      enabled: remote.status === "off",
+      model: currentModel,
+      permissionMode: currentPermission,
+    });
+  };
+
   const commit = async () => {
     if (!session || !project || !canCommit) return;
     setSending(true);
@@ -127,6 +140,27 @@ export function SessionPanel() {
         <strong title={session.title}>{session.title}</strong>
         <span className={`state ${session.state}`} style={{ marginLeft: 4 }} title={session.state === "running" ? "진행 중" : "완료"} />
         <span className="spacer" />
+        {remote.status === "on" && (
+          <button className="icon rc-link" title={`브라우저로 열기: ${remote.url}`} onClick={() => void call("viewer_open_url", { url: remote.url })}>
+            <ExternalLink size={12} /> 원격에서 열기
+          </button>
+        )}
+        <button
+          className={`icon rc ${remote.status}`}
+          disabled={runningElsewhere || remote.status === "connecting"}
+          title={
+            runningElsewhere
+              ? "다른 곳(VSCode, 터미널)에서 진행 중인 세션은 연결할 수 없습니다"
+              : remote.status === "on"
+                ? "Remote Control 끊기"
+                : remote.status === "off" && remote.error
+                  ? `Remote Control 다시 연결 (${remote.error})`
+                  : "이 세션을 claude.ai / Claude 앱에서 이어 쓸 수 있게 연결"
+          }
+          onClick={toggleRemote}
+        >
+          <Radio size={12} /> {remote.status === "connecting" ? "연결 중…" : remote.status === "on" ? "Remote Control 켜짐" : "Remote Control"}
+        </button>
         <span className="hint">
           session {session.id.slice(0, 4)}…{session.id.slice(-4)} · 메시지 {session.messageCount}
         </span>

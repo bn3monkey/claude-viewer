@@ -1,4 +1,4 @@
-use crate::domain::entity::{AppError, ClaudeBinary, ClaudeSource, Settings};
+use crate::domain::entity::{AppError, AuthStatus, ClaudeBinary, ClaudeSource, Settings};
 use crate::domain::repository::{ClaudeBinaryRepository, SettingsRepository};
 
 /// 후보를 우선순위대로 실행해 보고 처음으로 동작하는 바이너리를 저장한다.
@@ -60,6 +60,18 @@ pub fn refresh_models(
         s.models = models.iter().map(|m| m.id.clone()).collect();
         s.model_names = models.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
     })
+}
+
+/// 연결된 CLI 의 로그인 상태.
+pub fn auth_status(
+    binaries: &dyn ClaudeBinaryRepository,
+    settings: &dyn SettingsRepository,
+) -> Result<AuthStatus, AppError> {
+    let path = settings
+        .load()
+        .claude_path
+        .ok_or_else(|| AppError::ClaudeNotFound("Claude Code 가 연결되지 않았습니다.".into()))?;
+    binaries.auth_status(&path)
 }
 
 fn save_path(settings: &dyn SettingsRepository, path: &str) -> Result<(), AppError> {

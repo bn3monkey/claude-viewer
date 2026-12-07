@@ -52,6 +52,7 @@ impl TerminalRepository for TerminalRepositoryImpl {
             TerminalKind::PowerShell => &self.defaults.power_shell,
             TerminalKind::GitBash => &self.defaults.git_bash,
             TerminalKind::MacTerminal => &self.defaults.mac_terminal,
+            TerminalKind::Claude => return None,
         };
         path.as_ref().map(|p| p.to_string_lossy().into_owned())
     }

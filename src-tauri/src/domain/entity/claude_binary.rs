@@ -31,3 +31,16 @@ pub struct ClaudeBinary {
     pub version: String,
     pub source: ClaudeSource,
 }
+
+/// `claude auth status --json` 결과 중 화면에 보이는 것.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AuthStatus {
+    pub logged_in: bool,
+    /// `claude.ai`, `console` 등
+    pub auth_method: Option<String>,
+    pub email: Option<String>,
+    /// `max`, `pro` 등 구독 종류
+    pub subscription_type: Option<String>,
+}

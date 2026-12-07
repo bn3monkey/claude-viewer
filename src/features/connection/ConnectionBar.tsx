@@ -13,7 +13,7 @@ const SOURCE_LABEL = {
 
 /** ① Claude 연결 UI: [경로] [자동 찾기] [수동 찾기] */
 export function ConnectionBar() {
-  const { binary, checking, findAuto, pickManual, setManual } = useConnectionVM();
+  const { binary, checking, findAuto, pickManual, setManual, auth, checkingAuth, refreshAuth, login } = useConnectionVM();
   const [path, setPath] = useState("");
 
   useEffect(() => setPath(binary?.path ?? ""), [binary]);
@@ -55,6 +55,38 @@ export function ConnectionBar() {
           </>
         )}
       </span>
+      {binary && (
+        <>
+          <span className="sep" />
+          <span
+            className="conn"
+            title={auth?.loggedIn ? `${auth.authMethod ?? ""} 로그인 · 눌러서 다시 확인` : "눌러서 다시 확인"}
+            style={{ cursor: "pointer" }}
+            onClick={() => void refreshAuth()}
+          >
+            {checkingAuth ? (
+              <>
+                <span className="dot wait" />
+                로그인 확인 중…
+              </>
+            ) : auth?.loggedIn ? (
+              <>
+                <span className="dot ok" />
+                {auth.email ?? "로그인됨"}
+                {auth.subscriptionType ? ` · ${auth.subscriptionType}` : ""}
+              </>
+            ) : (
+              <>
+                <span className="dot bad" />
+                {auth ? "로그인 안 됨" : "로그인 상태 모름"}
+              </>
+            )}
+          </span>
+          <button onClick={() => void login()} title="claude auth login (/login) 을 터미널 탭에서 실행">
+            {auth?.loggedIn ? "다시 로그인" : "로그인"}
+          </button>
+        </>
+      )}
       <span className="sep" />
       <button className="icon" title="설정 (터미널 경로)" onClick={() => useTerminalSettingsVM.getState().show()}>
         <Settings size={14} /> 설정

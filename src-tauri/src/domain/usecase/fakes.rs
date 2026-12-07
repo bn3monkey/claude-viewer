@@ -6,7 +6,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
 
 use crate::domain::entity::{
-    AppError, ChatEvent, FsKind, FsNode, GitBranch, GitChange, GitCommit, ModelOption, ProjectEntry, Settings,
+    AppError, AuthStatus, ChatEvent, FsKind, FsNode, GitBranch, GitChange, GitCommit, ModelOption, ProjectEntry, Settings,
     TextContent,
 };
 use crate::domain::repository::{
@@ -46,6 +46,9 @@ impl ClaudeBinaryRepository for FakeBinaries {
     }
     fn list_models(&self, _path: &str) -> Result<Vec<ModelOption>, AppError> {
         self.models.clone().ok_or_else(|| AppError::Process("모델 목록 실패".into()))
+    }
+    fn auth_status(&self, path: &str) -> Result<AuthStatus, AppError> {
+        self.probe_version(path).map(|_| AuthStatus { logged_in: true, ..AuthStatus::default() })
     }
 }
 
@@ -124,6 +127,7 @@ pub struct FakeProcess {
     stopped: Mutex<HashMap<String, f64>>,
     permissions: Mutex<Vec<(String, bool, Option<String>)>>,
     answers: Mutex<Vec<(String, Vec<(String, String)>)>>,
+    remote_control: Mutex<Vec<(String, bool)>>,
 }
 
 impl FakeProcess {
@@ -143,13 +147,21 @@ impl FakeProcess {
         self.statuses
             .lock()
             .unwrap()
-            .insert(id.into(), ProcessStatus { busy, model: model.into(), permission_mode: None });
+            .insert(id.into(), ProcessStatus { busy, model: model.into(), permission_mode: None, remote_control: false });
     }
     pub fn spawned(&self) -> Vec<SpawnSpec> {
         self.spawned.lock().unwrap().clone()
     }
     pub fn written(&self) -> Vec<(String, String)> {
         self.written.lock().unwrap().clone()
+    }
+    pub fn remote_control_requests(&self) -> Vec<(String, bool)> {
+        self.remote_control.lock().unwrap().clone()
+    }
+    pub fn set_remote_control_on(&self, id: &str) {
+        if let Some(status) = self.statuses.lock().unwrap().get_mut(id) {
+            status.remote_control = true;
+        }
     }
     pub fn killed(&self) -> Vec<String> {
         self.killed.lock().unwrap().clone()
@@ -160,7 +172,12 @@ impl ClaudeProcessRepository for FakeProcess {
     fn spawn(&self, spec: SpawnSpec) -> Result<(), AppError> {
         self.statuses.lock().unwrap().insert(
             spec.session_id.clone(),
-            ProcessStatus { busy: false, model: spec.model.clone(), permission_mode: spec.permission_mode.clone() },
+            ProcessStatus {
+                busy: false,
+                model: spec.model.clone(),
+                permission_mode: spec.permission_mode.clone(),
+                remote_control: false,
+            },
         );
         self.spawned.lock().unwrap().push(spec);
         Ok(())
@@ -187,6 +204,13 @@ impl ClaudeProcessRepository for FakeProcess {
     }
     fn write_stdin(&self, session_id: &str, text: &str) -> Result<(), AppError> {
         self.written.lock().unwrap().push((session_id.into(), text.into()));
+        Ok(())
+    }
+    fn set_remote_control(&self, session_id: &str, enabled: bool) -> Result<(), AppError> {
+        if !self.statuses.lock().unwrap().contains_key(session_id) {
+            return Err(AppError::Process("세션 프로세스가 없습니다.".into()));
+        }
+        self.remote_control.lock().unwrap().push((session_id.into(), enabled));
         Ok(())
     }
     fn kill(&self, session_id: &str) -> Result<(), AppError> {

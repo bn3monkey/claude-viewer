@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::project::ensure_within_project;
-use crate::domain::entity::{AppError, TerminalKind, TerminalPaths, TerminalSession};
+use crate::domain::entity::{AppError, ClaudeCommand, TerminalKind, TerminalPaths, TerminalSession};
 use crate::domain::repository::{FileSystemRepository, SettingsRepository, TerminalRepository, TerminalSpec};
 
 pub struct TerminalDeps<'a> {
@@ -91,7 +91,7 @@ pub fn launch(deps: &TerminalDeps, request: &LaunchRequest) -> Result<TerminalSe
     let cwd = file.parent().unwrap_or(file).to_string_lossy().into_owned();
     let args = command_args(kind, &program, path);
     deps.terminals.spawn(TerminalSpec { id: id.to_string(), program, args, cwd, cols, rows })?;
-    Ok(TerminalSession { id: id.to_string(), kind, path: path.to_string() })
+    Ok(TerminalSession { id: id.to_string(), kind, path: path.to_string(), title: None })
 }
 
 /// 폴더에서 셸만 띄운다. `path` 는 프로젝트 안의 폴더여야 한다.
@@ -105,7 +105,42 @@ pub fn open_shell(deps: &TerminalDeps, request: &LaunchRequest) -> Result<Termin
     let program = program(deps, kind)?;
     let args = shell_args(kind);
     deps.terminals.spawn(TerminalSpec { id: id.to_string(), program, args, cwd: path.to_string(), cols, rows })?;
-    Ok(TerminalSession { id: id.to_string(), kind, path: path.to_string() })
+    Ok(TerminalSession { id: id.to_string(), kind, path: path.to_string(), title: None })
+}
+
+/// claude CLI 의 대화형 명령을 셸 없이 PTY 로 띄운다. claude 실행 파일 폴더에서 돈다.
+pub struct ClaudeRunRequest<'a> {
+    pub id: &'a str,
+    pub command: ClaudeCommand,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+pub fn run_claude(deps: &TerminalDeps, request: &ClaudeRunRequest) -> Result<TerminalSession, AppError> {
+    let ClaudeRunRequest { id, command, cols, rows } = *request;
+    ensure_id(id)?;
+    let program = deps
+        .settings
+        .load()
+        .claude_path
+        .ok_or_else(|| AppError::ClaudeNotFound("Claude Code 가 연결되지 않았습니다.".into()))?;
+    let exe = Path::new(&program);
+    let cwd = exe.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(exe).to_string_lossy().into_owned();
+    let args = claude_args(command);
+    deps.terminals.spawn(TerminalSpec { id: id.to_string(), program, args, cwd: cwd.clone(), cols, rows })?;
+    Ok(TerminalSession { id: id.to_string(), kind: TerminalKind::Claude, title: Some(claude_title(command)), path: cwd })
+}
+
+pub fn claude_args(command: ClaudeCommand) -> Vec<String> {
+    match command {
+        ClaudeCommand::Login => vec!["auth".into(), "login".into()],
+    }
+}
+
+fn claude_title(command: ClaudeCommand) -> String {
+    match command {
+        ClaudeCommand::Login => "Claude 로그인".into(),
+    }
 }
 
 fn ensure_id(id: &str) -> Result<(), AppError> {
@@ -143,6 +178,7 @@ pub fn shell_args(kind: TerminalKind) -> Vec<String> {
         TerminalKind::Cmd => Vec::new(),
         TerminalKind::PowerShell => vec!["-NoLogo".into(), "-NoExit".into(), "-ExecutionPolicy".into(), "Bypass".into()],
         TerminalKind::GitBash | TerminalKind::MacTerminal => vec!["-l".into(), "-i".into()],
+        TerminalKind::Claude => Vec::new(),
     }
 }
 
@@ -152,6 +188,7 @@ pub fn label(kind: TerminalKind) -> &'static str {
         TerminalKind::PowerShell => "PowerShell",
         TerminalKind::GitBash => "git bash",
         TerminalKind::MacTerminal => "macOS Terminal",
+        TerminalKind::Claude => "Claude",
     }
 }
 
@@ -167,6 +204,7 @@ pub fn command_args(kind: TerminalKind, program: &str, file: &str) -> Vec<String
             "-Command".into(),
             format!("& {}", ps_quote(file)),
         ],
+        TerminalKind::Claude => vec![file.into()],
         TerminalKind::GitBash | TerminalKind::MacTerminal => {
             let target = sh_quote(&to_posix(file));
             let run = if is_script { format!("bash {target}") } else { target };
@@ -230,6 +268,12 @@ mod tests {
         assert_eq!(fallback_shell_kind(true, true), TerminalKind::GitBash);
         assert_eq!(fallback_shell_kind(false, true), TerminalKind::PowerShell);
         assert_eq!(fallback_shell_kind(false, false), TerminalKind::MacTerminal);
+    }
+
+    #[test]
+    fn claude_commands_map_to_cli_subcommands() {
+        assert_eq!(claude_args(ClaudeCommand::Login), vec!["auth", "login"]);
+        assert_eq!(claude_title(ClaudeCommand::Login), "Claude 로그인");
     }
 
     #[test]

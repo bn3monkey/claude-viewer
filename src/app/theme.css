@@ -73,6 +73,10 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .session-panel .head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--bg3); min-height: 33px; flex: none; }
 .session-panel .head .crumb { color: var(--fg2); white-space: nowrap; }
 .session-panel .head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-panel .head .rc { gap: 4px; white-space: nowrap; }
+.session-panel .head .rc.on { color: var(--green); }
+.session-panel .head .rc.off { color: var(--fg2); }
+.session-panel .head .rc-link { gap: 4px; white-space: nowrap; color: var(--accent); }
 .chat { height: 100%; overflow: auto; min-height: 0; }
 .chat-item { padding: 6px 16px; display: flex; flex-direction: column; }
 .msg { max-width: 92%; padding: 8px 12px; border-radius: 8px; overflow-wrap: anywhere; }

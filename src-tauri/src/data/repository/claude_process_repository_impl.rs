@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -10,8 +10,8 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::data::datasource::stream_json::{
-    decode_line, encode_control_error, encode_permission_response, encode_question_answer, encode_user_message,
-    unsupported_control_request,
+    control_response_id, decode_line, decode_remote_control_response, encode_control_error, encode_permission_response,
+    encode_question_answer, encode_remote_control, encode_user_message, unsupported_control_request,
 };
 use crate::domain::entity::{AppError, ChatEvent};
 use crate::domain::repository::{ClaudeProcessRepository, ProcessStatus, SessionStart, SpawnSpec};
@@ -25,6 +25,12 @@ struct Running {
     busy: bool,
     model: String,
     permission_mode: Option<String>,
+    remote_control: bool,
+    /// 보낸 remote_control 요청 id → 켜기/끄기.
+    remote_control_requests: HashMap<String, bool>,
+    /// 이 앱이 보내 화면에 이미 그린 메시지. `--replay-user-messages` 로 되돌아오면 버린다.
+    /// 목록에 없는 사용자 메시지는 Remote Control 로 들어온 것이라 그린다.
+    sent_texts: VecDeque<String>,
 }
 
 #[derive(Default)]
@@ -33,6 +39,7 @@ struct Shared {
     aborted: Mutex<Vec<u64>>,
     stopped_at: Mutex<HashMap<String, f64>>,
     subscribers: Mutex<Vec<Sender<(String, ChatEvent)>>>,
+    next_request: AtomicU64,
 }
 
 impl Shared {
@@ -57,6 +64,42 @@ impl Shared {
             .stdin
             .send(format!("{line}\n"))
             .map_err(|_| AppError::Process("세션 프로세스가 이미 종료되었습니다.".into()))
+    }
+
+    /// 이 앱이 보낸 메시지가 되돌아온 것이면 true (목록에서 뺀다).
+    fn take_echo(&self, session_id: &str, generation: u64, text: &str) -> bool {
+        let mut running = self.running.lock().unwrap();
+        let Some(entry) = running.get_mut(session_id).filter(|e| e.generation == generation) else {
+            return false;
+        };
+        match entry.sent_texts.iter().position(|sent| sent == text) {
+            Some(index) => {
+                entry.sent_texts.drain(..=index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// remote_control 요청의 응답 줄이면 이벤트로 바꾸고 상태를 기록한다.
+    fn take_remote_control_response(&self, session_id: &str, generation: u64, line: &str) -> Option<ChatEvent> {
+        let request_id = control_response_id(line)?;
+        let mut running = self.running.lock().unwrap();
+        let entry = running.get_mut(session_id).filter(|e| e.generation == generation)?;
+        let enabled = entry.remote_control_requests.remove(&request_id)?;
+        let event = decode_remote_control_response(line, enabled);
+        if let ChatEvent::RemoteControl { enabled, .. } = event {
+            entry.remote_control = enabled;
+        }
+        Some(event)
+    }
+
+    fn set_remote_control_off(&self, session_id: &str, generation: u64) {
+        if let Some(entry) = self.running.lock().unwrap().get_mut(session_id) {
+            if entry.generation == generation {
+                entry.remote_control = false;
+            }
+        }
     }
 
     fn set_busy(&self, session_id: &str, generation: u64, busy: bool) {
@@ -86,6 +129,8 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
         command
             .current_dir(&spec.cwd)
             .args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"])
+            // Remote Control 로 다른 기기에서 보낸 메시지도 stdout 으로 받는다.
+            .arg("--replay-user-messages")
             // 권한 질문을 stdout 의 control_request 로 받는다. 없으면 질문이 전부 거부된다.
             .args(["--permission-prompt-tool", "stdio"])
             .args(["--model", &spec.model])
@@ -120,6 +165,9 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
                 busy: false,
                 model: spec.model.clone(),
                 permission_mode: spec.permission_mode.clone(),
+                remote_control: false,
+                remote_control_requests: HashMap::new(),
+                sent_texts: VecDeque::new(),
             },
         );
 
@@ -147,6 +195,10 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
         self.runtime.spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(event) = shared.take_remote_control_response(&id, generation, &line) {
+                    shared.publish(&id, event);
+                    continue;
+                }
                 if let Some((request_id, subtype)) = unsupported_control_request(&line) {
                     let message = format!("Claude Viewer 가 아직 지원하지 않는 요청입니다: {subtype}");
                     let _ = shared.send_line(&id, encode_control_error(&request_id, &message));
@@ -160,6 +212,8 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
                         ChatEvent::AssistantText { .. } | ChatEvent::Thinking { .. } | ChatEvent::ToolUse { .. } => {
                             shared.set_busy(&id, generation, true)
                         }
+                        ChatEvent::User { ref text } if shared.take_echo(&id, generation, text) => continue,
+                        ChatEvent::RemoteControl { .. } => shared.set_remote_control_off(&id, generation),
                         _ => {}
                     }
                     shared.publish(&id, event);
@@ -194,6 +248,11 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
             .send(format!("{}\n", encode_user_message(text)))
             .map_err(|_| AppError::Process("세션 프로세스가 이미 종료되었습니다.".into()))?;
         entry.busy = true;
+        entry.sent_texts.push_back(text.trim().to_string());
+        // 되돌아오지 않는 메시지(슬래시 명령 등)가 쌓이지 않게 한다.
+        while entry.sent_texts.len() > 32 {
+            entry.sent_texts.pop_front();
+        }
         Ok(())
     }
 
@@ -215,6 +274,20 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
         answers: &[(String, String)],
     ) -> Result<(), AppError> {
         self.shared.send_line(session_id, encode_question_answer(request_id, input, answers))
+    }
+
+    fn set_remote_control(&self, session_id: &str, enabled: bool) -> Result<(), AppError> {
+        let request_id = format!("claude_viewer_rc_{}", self.shared.next_request.fetch_add(1, Ordering::Relaxed));
+        let mut running = self.shared.running.lock().unwrap();
+        let entry = running
+            .get_mut(session_id)
+            .ok_or_else(|| AppError::Process("세션 프로세스가 없습니다.".into()))?;
+        entry
+            .stdin
+            .send(format!("{}\n", encode_remote_control(&request_id, enabled)))
+            .map_err(|_| AppError::Process("세션 프로세스가 이미 종료되었습니다.".into()))?;
+        entry.remote_control_requests.insert(request_id, enabled);
+        Ok(())
     }
 
     fn kill(&self, session_id: &str) -> Result<(), AppError> {
@@ -247,6 +320,7 @@ impl ClaudeProcessRepository for ClaudeProcessRepositoryImpl {
                 busy: entry.busy,
                 model: entry.model.clone(),
                 permission_mode: entry.permission_mode.clone(),
+                remote_control: entry.remote_control,
             })
     }
 

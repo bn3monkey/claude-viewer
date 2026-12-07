@@ -93,11 +93,13 @@ pub fn send_message(deps: &SendDeps, request: &SendMessage) -> Result<String, Ap
         .clone()
         .ok_or_else(|| AppError::NotConnected("먼저 Claude 경로를 연결해 주세요.".into()))?;
 
+    let mut restore_remote_control = false;
     match deps.process.status(request.session_id) {
         // 응답 중이면 진행 중인 턴에 덧붙인다. 모델·권한 변경은 다시 띄워야 하므로 다음 메시지로 미룬다.
         Some(status) if status.busy => {}
         // 모델과 권한 모드는 실행 인자라서, 바뀌면 프로세스를 다시 띄워 이어간다.
         Some(status) if status.model != request.model || status.permission_mode.as_deref() != request.permission_mode => {
+            restore_remote_control = status.remote_control;
             deps.process.kill(request.session_id)?
         }
         _ => {}
@@ -105,17 +107,16 @@ pub fn send_message(deps: &SendDeps, request: &SendMessage) -> Result<String, Ap
 
     let body = compose_body(deps, request)?;
 
-    if deps.process.status(request.session_id).is_none() {
-        let has_log = deps.sessions.meta(request.root, request.session_id).is_some();
-        deps.process.spawn(SpawnSpec {
-            binary,
-            cwd: request.root.to_string(),
-            session_id: request.session_id.to_string(),
-            start: if has_log { SessionStart::Resume } else { SessionStart::New },
-            model: request.model.to_string(),
-            permission_mode: request.permission_mode.map(str::to_string),
-            append_system_prompt: VIEWER_SYSTEM_PROMPT.to_string(),
-        })?;
+    let process = ProcessRequest {
+        root: request.root,
+        session_id: request.session_id,
+        model: request.model,
+        permission_mode: request.permission_mode,
+    };
+    ensure_process(deps, &binary, &process)?;
+    // 다시 띄우면 Remote Control 이 끊기므로 새 프로세스에서 다시 켠다.
+    if restore_remote_control {
+        deps.process.set_remote_control(request.session_id, true)?;
     }
 
     deps.process.write_stdin(request.session_id, &body)?;
@@ -126,6 +127,49 @@ pub fn send_message(deps: &SendDeps, request: &SendMessage) -> Result<String, Ap
         s.permission_mode = request.permission_mode.map(str::to_string);
     })?;
     Ok(body)
+}
+
+/// 세션 프로세스를 띄울 때 필요한 값.
+pub struct ProcessRequest<'a> {
+    pub root: &'a str,
+    pub session_id: &'a str,
+    pub model: &'a str,
+    pub permission_mode: Option<&'a str>,
+}
+
+/// 프로세스가 없으면 로그가 있는 세션은 `--resume`, 없으면 `--session-id` 로 띄운다.
+fn ensure_process(deps: &SendDeps, binary: &str, request: &ProcessRequest) -> Result<(), AppError> {
+    if deps.process.status(request.session_id).is_some() {
+        return Ok(());
+    }
+    let has_log = deps.sessions.meta(request.root, request.session_id).is_some();
+    deps.process.spawn(SpawnSpec {
+        binary: binary.to_string(),
+        cwd: request.root.to_string(),
+        session_id: request.session_id.to_string(),
+        start: if has_log { SessionStart::Resume } else { SessionStart::New },
+        model: request.model.to_string(),
+        permission_mode: request.permission_mode.map(str::to_string),
+        append_system_prompt: VIEWER_SYSTEM_PROMPT.to_string(),
+    })
+}
+
+/// 이 세션을 Remote Control 로 claude.ai / 모바일 앱에 연결하거나 끊는다.
+/// 켤 때 프로세스가 없으면 메시지 없이 띄워 둔다. 연결은 프로세스가 살아 있는 동안만 유지된다.
+pub fn set_remote_control(deps: &SendDeps, request: &ProcessRequest, enabled: bool) -> Result<(), AppError> {
+    if !enabled {
+        return match deps.process.status(request.session_id) {
+            Some(_) => deps.process.set_remote_control(request.session_id, false),
+            None => Ok(()),
+        };
+    }
+    let binary = deps
+        .settings
+        .load()
+        .claude_path
+        .ok_or_else(|| AppError::NotConnected("먼저 Claude 경로를 연결해 주세요.".into()))?;
+    ensure_process(deps, &binary, request)?;
+    deps.process.set_remote_control(request.session_id, true)
 }
 
 /// 권한 요청 응답. `always` 면 CLI 가 제안한 규칙을 함께 보내 세션 동안 다시 묻지 않게 한다.
@@ -329,6 +373,45 @@ mod tests {
         assert_eq!(world.process.killed(), vec!["s".to_string()]);
         assert_eq!(world.process.spawned()[0].permission_mode.as_deref(), Some("acceptEdits"));
         assert_eq!(world.settings.load().permission_mode.as_deref(), Some("acceptEdits"));
+    }
+
+    fn process_request(model: &str) -> ProcessRequest<'_> {
+        ProcessRequest { root: "/p", session_id: "s", model, permission_mode: None }
+    }
+
+    #[test]
+    fn enabling_remote_control_resumes_an_idle_session_without_sending_a_message() {
+        let world = World::new();
+        world.sessions.add(meta("s", "t", false));
+
+        set_remote_control(&world.deps(), &process_request("opus"), true).unwrap();
+
+        let spawned = world.process.spawned();
+        assert_eq!(spawned.len(), 1);
+        assert_eq!(spawned[0].start, SessionStart::Resume);
+        assert!(world.process.written().is_empty());
+        assert_eq!(world.process.remote_control_requests(), vec![("s".to_string(), true)]);
+    }
+
+    #[test]
+    fn disabling_remote_control_without_a_process_does_nothing() {
+        let world = World::new();
+        set_remote_control(&world.deps(), &process_request("opus"), false).unwrap();
+        assert!(world.process.spawned().is_empty());
+        assert!(world.process.remote_control_requests().is_empty());
+    }
+
+    #[test]
+    fn restarting_for_a_new_model_keeps_remote_control_on() {
+        let world = World::new();
+        world.sessions.add(meta("s", "t", false));
+        world.process.set_status_with_model("s", false, "opus");
+        world.process.set_remote_control_on("s");
+
+        send_message(&world.deps(), &message("sonnet", None)).unwrap();
+
+        assert_eq!(world.process.killed(), vec!["s".to_string()]);
+        assert_eq!(world.process.remote_control_requests(), vec![("s".to_string(), true)]);
     }
 
     #[test]

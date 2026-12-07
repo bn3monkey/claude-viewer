@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::domain::entity::{AppError, TerminalKind, TerminalPaths, TerminalSession};
+use crate::domain::entity::{AppError, ClaudeCommand, TerminalKind, TerminalPaths, TerminalSession};
 use crate::domain::repository::TerminalOutput;
 use crate::domain::usecase::terminal;
 use crate::presentation::state::AppState;
@@ -41,6 +41,21 @@ pub fn terminal_open_shell(
     rows: u16,
 ) -> Result<TerminalSession, AppError> {
     terminal::open_shell(&state.terminal_deps(), &terminal::LaunchRequest { id: &id, path: &path, kind, cols, rows })
+}
+
+/// claude CLI 의 대화형 명령(로그인)을 터미널 탭으로 띄운다.
+#[tauri::command(async)]
+pub fn terminal_run_claude(
+    state: State<'_, AppState>,
+    id: String,
+    command: ClaudeCommand,
+    cols: u16,
+    rows: u16,
+) -> Result<TerminalSession, AppError> {
+    terminal::run_claude(
+        &state.terminal_deps(),
+        &terminal::ClaudeRunRequest { id: &id, command, cols, rows },
+    )
 }
 
 #[tauri::command(async)]

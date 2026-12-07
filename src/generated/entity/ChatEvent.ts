@@ -18,4 +18,4 @@ input: string, } | { "kind": "usage", inputTokens: number, cacheReadTokens: numb
 /**
  * 이번 턴에 쓴 모델 중 가장 큰 컨텍스트 창. 모르면 0.
  */
-contextWindow: number, } | { "kind": "exited", code: number | null, aborted: boolean, } | { "kind": "error", message: string, };
+contextWindow: number, } | { "kind": "remoteControl", enabled: boolean, url: string | null, error: string | null, } | { "kind": "exited", code: number | null, aborted: boolean, } | { "kind": "error", message: string, };

@@ -12,8 +12,8 @@ pub mod viewer;
 
 pub use chat::{ChatEvent, Question, QuestionOption, RateWindow};
 pub use git::{GitBranch, GitChange, GitChangeKind, GitCommit, GitDiff, GitOverview};
-pub use terminal::{TerminalKind, TerminalPaths, TerminalSession};
-pub use claude_binary::{ClaudeBinary, ClaudeSource, ModelOption};
+pub use terminal::{ClaudeCommand, TerminalKind, TerminalPaths, TerminalSession};
+pub use claude_binary::{AuthStatus, ClaudeBinary, ClaudeSource, ModelOption};
 pub use error::AppError;
 pub use fs_node::{FsKind, FsNode};
 pub use project::Project;

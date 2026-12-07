@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::data::datasource::stream_json;
-use crate::domain::entity::{AppError, ClaudeSource, ModelOption};
+use crate::domain::entity::{AppError, AuthStatus, ClaudeSource, ModelOption};
 use crate::domain::repository::{ClaudeBinaryRepository, ClaudeCandidate};
 use crate::infrastructure::platform::{CandidateKind, Platform};
 use crate::infrastructure::process::{kill_tree, std_command};
@@ -102,6 +102,30 @@ impl ClaudeBinaryRepository for ClaudeBinaryRepositoryImpl {
         let _ = child.wait();
         result
     }
+
+    fn auth_status(&self, path: &str) -> Result<AuthStatus, AppError> {
+        // 로그인이 안 됐으면 종료 코드가 0 이 아닐 수 있으니 출력만 본다.
+        let output = std_command(path)
+            .current_dir(std::env::temp_dir())
+            .args(["auth", "status", "--json"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| AppError::Process(format!("로그인 상태를 확인하지 못했습니다: {e}")))?;
+        decode_auth_status(&String::from_utf8_lossy(&output.stdout))
+            .ok_or_else(|| AppError::Process("로그인 상태를 확인하지 못했습니다: 알 수 없는 응답".into()))
+    }
+}
+
+/// `{"loggedIn":true,"authMethod":"claude.ai","email":"…","subscriptionType":"max",…}`
+fn decode_auth_status(stdout: &str) -> Option<AuthStatus> {
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).ok()?;
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    Some(AuthStatus {
+        logged_in: value.get("loggedIn")?.as_bool()?,
+        auth_method: text("authMethod"),
+        email: text("email"),
+        subscription_type: text("subscriptionType"),
+    })
 }
 
 fn to_source(kind: CandidateKind) -> ClaudeSource {
@@ -145,6 +169,19 @@ mod tests {
         let models = repo.list_models(&path).unwrap();
         println!("{models:#?}");
         assert!(models.iter().any(|m| m.id.contains("opus")));
+    }
+
+    #[test]
+    fn auth_status_reads_cli_json() {
+        let status = decode_auth_status(
+            r#"{"loggedIn":true,"authMethod":"claude.ai","email":"a@b.c","subscriptionType":"max","orgId":"x"}"#,
+        )
+        .unwrap();
+        assert!(status.logged_in);
+        assert_eq!(status.email.as_deref(), Some("a@b.c"));
+        assert_eq!(status.subscription_type.as_deref(), Some("max"));
+        assert_eq!(decode_auth_status(r#"{"loggedIn":false}"#).unwrap(), AuthStatus::default());
+        assert_eq!(decode_auth_status("Not logged in"), None);
     }
 
     #[test]

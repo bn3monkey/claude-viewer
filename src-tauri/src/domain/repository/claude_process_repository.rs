@@ -26,6 +26,8 @@ pub struct ProcessStatus {
     pub busy: bool,
     pub model: String,
     pub permission_mode: Option<String>,
+    /// Remote Control 이 켜져 있다.
+    pub remote_control: bool,
 }
 
 pub trait ClaudeProcessRepository: Send + Sync {
@@ -49,6 +51,8 @@ pub trait ClaudeProcessRepository: Send + Sync {
         input: &str,
         answers: &[(String, String)],
     ) -> Result<(), AppError>;
+    /// 돌고 있는 프로세스에 Remote Control 켜기/끄기를 요청한다. 결과는 `ChatEvent::RemoteControl` 로 온다.
+    fn set_remote_control(&self, session_id: &str, enabled: bool) -> Result<(), AppError>;
     fn kill(&self, session_id: &str) -> Result<(), AppError>;
     fn kill_all(&self);
     /// 프로세스가 살아 있을 때만 Some.

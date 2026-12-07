@@ -3,7 +3,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use super::project_vm::emit_project;
 use super::{session_event_name, EVENT_VIEWER_OPEN};
 use crate::domain::entity::{AppError, ChatEvent, Session, SubagentRun};
-use crate::domain::usecase::session::{self, SendMessage};
+use crate::domain::usecase::session::{self, ProcessRequest, SendMessage};
 use crate::domain::usecase::viewer;
 use crate::presentation::state::AppState;
 
@@ -118,6 +118,28 @@ pub fn session_answer_question(
 #[tauri::command(async)]
 pub fn session_save_draft(state: State<'_, AppState>, session_id: String, text: String) -> Result<(), AppError> {
     session::save_draft(&*state.settings, &session_id, &text)
+}
+
+/// 이 세션을 Remote Control 로 연결하거나 끊는다. 결과는 세션 이벤트(remoteControl)로 온다.
+#[tauri::command(async)]
+pub fn session_remote_control(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    session_id: String,
+    enabled: bool,
+    model: String,
+    permission_mode: Option<String>,
+) -> Result<(), AppError> {
+    let request = ProcessRequest {
+        root: &root,
+        session_id: &session_id,
+        model: &model,
+        permission_mode: permission_mode.as_deref(),
+    };
+    session::set_remote_control(&state.send_deps(), &request, enabled)?;
+    emit_project(&app, &root);
+    Ok(())
 }
 
 #[tauri::command(async)]

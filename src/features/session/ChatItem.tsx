@@ -57,6 +57,9 @@ export const ChatItem = memo(function ChatItem({ event, sessionId }: { event: Ch
       return event.code === 0 ? null : <div className="msg error">프로세스가 종료되었습니다 (code {event.code ?? "?"})</div>;
     case "error":
       return <div className="msg error">{event.message}</div>;
+    case "remoteControl":
+      if (event.error) return <div className="msg error">Remote Control: {event.error}</div>;
+      return <div className="msg meta">{event.enabled ? `● Remote Control 연결됨 — ${event.url ?? ""}` : "○ Remote Control 끊음"}</div>;
     case "init":
     case "usage":
     case "rateLimit":
