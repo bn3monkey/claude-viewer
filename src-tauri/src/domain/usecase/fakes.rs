@@ -276,6 +276,19 @@ impl FileSystemRepository for FakeFs {
             .collect();
         Ok(FsNode { path: root.into(), name: root.into(), kind: FsKind::Dir, children: Some(children) })
     }
+    fn list_dir(&self, dir: &str) -> Result<Vec<FsNode>, AppError> {
+        let node = |path: &PathBuf, kind: FsKind| FsNode {
+            path: path.to_string_lossy().into_owned(),
+            name: path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            kind,
+            children: (kind == FsKind::Dir).then(Vec::new),
+        };
+        let inside = |path: &&PathBuf| path.parent() == Some(Path::new(dir));
+        let mut nodes: Vec<FsNode> = self.dirs.lock().unwrap().iter().filter(inside).map(|p| node(p, FsKind::Dir)).collect();
+        nodes.extend(self.files.lock().unwrap().iter().filter(inside).map(|p| node(p, FsKind::File)));
+        nodes.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(nodes)
+    }
     fn canonicalize(&self, path: &str) -> Result<PathBuf, AppError> {
         let mut out = PathBuf::new();
         for component in Path::new(path).components() {

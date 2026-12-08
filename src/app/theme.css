@@ -155,12 +155,10 @@ input:focus, textarea:focus { border-color: var(--accent); }
 /* 줄 사이에 이미 개행 문자가 있으므로 block 으로 만들면 줄 간격이 두 배가 된다 */
 .code pre.shiki .line, pre.plain .line { white-space: pre; }
 .code pre.shiki .line::before, pre.plain .line::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 3.5em; color: #6e6e6e; text-align: right; margin-right: 1em; user-select: none; }
-.code pre.shiki, pre.plain, .code .edit-layer { tab-size: 4; }
-/* 편집: 강조된 pre 위에 글자색이 투명한 textarea 를 겹친다. 글꼴·여백이 같아 커서와 선택만 보인다.
-   wrapper 가 가장 긴 줄만큼 넓어져 textarea 가 스스로 스크롤하지 않는다. */
-.code .layers { position: relative; width: max-content; min-width: 100%; }
-.code .edit-layer { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 8px 0 8px 4.5em; border: 0; border-radius: 0; outline: none; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--fg); font: 12px/1.5 var(--mono); white-space: pre; }
-.code .edit-layer::selection { background: var(--sel); }
+.code pre.shiki, pre.plain { tab-size: 4; }
+/* 편집: CodeMirror 가 본문을 가득 채우고 스스로 스크롤한다. */
+.code.editing { height: 100%; display: flex; flex-direction: column; }
+.code .editor-host { flex: 1; min-height: 0; }
 .viewer .tab .dirty { color: var(--yellow); font-size: 10px; margin-right: -2px; }
 .viewer { position: relative; }
 .viewer .defs { position: absolute; top: 62px; right: 12px; max-width: min(640px, 80%); max-height: 60%; overflow: auto; font-size: 12px; }

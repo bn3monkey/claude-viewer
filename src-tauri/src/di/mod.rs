@@ -68,6 +68,7 @@ pub fn run() {
             session_vm::session_remote_control,
             session_vm::session_close,
             tree_vm::tree_read,
+            tree_vm::tree_read_dir,
             tree_vm::tree_rename,
             tree_vm::tree_move,
             tree_vm::tree_delete,

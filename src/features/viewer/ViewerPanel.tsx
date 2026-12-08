@@ -174,6 +174,7 @@ function ViewerPane({ pane, layout }: { pane: Pane; layout: Layout }) {
 
   // Ctrl+F 는 마지막으로 클릭한 곳이 이 분할일 때만 가로챈다. 터미널·인터넷 탭은 그쪽에 넘긴다.
   const activeMode = active?.mode;
+  const activeEditing = !!active?.editing;
   useEffect(() => {
     let inside = false;
     const onPointer = (e: PointerEvent) => {
@@ -182,6 +183,8 @@ function ViewerPane({ pane, layout }: { pane: Pane; layout: Layout }) {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.code !== "KeyF") return;
       if (!activeMode || activeMode === "terminal" || activeMode === "web") return;
+      // 편집 중에는 편집기의 찾기·바꾸기가 받는다 (화면에 그린 줄만 DOM 에 있어 여기서는 다 찾지 못한다).
+      if (activeEditing) return;
       if (!inside && !root.current?.contains(document.activeElement)) return;
       e.preventDefault();
       setFindOpen(true);
@@ -193,7 +196,7 @@ function ViewerPane({ pane, layout }: { pane: Pane; layout: Layout }) {
       document.removeEventListener("pointerdown", onPointer, true);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [activeMode]);
+  }, [activeMode, activeEditing]);
 
   const askWeb = async () => {
     const url = await askText("인터넷 탭 열기", "URL (예: notion.so, https://github.com)");
@@ -322,7 +325,7 @@ function ViewerPane({ pane, layout }: { pane: Pane; layout: Layout }) {
               )
             )}
             {focused && <DefinitionPicker />}
-            {findOpen && active.mode !== "terminal" && active.mode !== "web" && (
+            {findOpen && !active.editing && active.mode !== "terminal" && active.mode !== "web" && (
               <FindBar
                 container={body}
                 supported={FINDABLE.includes(active.mode)}

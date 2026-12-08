@@ -52,6 +52,26 @@ pub fn walk(root: &Path) -> FsNode {
     }
 }
 
+/// `dir` 바로 아래 한 단계만. 하위 폴더는 자식이 빈 채로 온다 (트리가 펼칠 때 따로 읽는다).
+/// 정렬과 `.git` 제외는 `walk` 와 같다.
+pub fn list_dir(dir: &Path) -> std::io::Result<Vec<FsNode>> {
+    let nodes = std::fs::read_dir(dir)?
+        .flatten()
+        .filter(|entry| entry.file_name() != ".git")
+        .map(|entry| {
+            let path = entry.path();
+            let is_dir = entry.file_type().map_or(false, |t| t.is_dir());
+            FsNode {
+                path: path.to_string_lossy().into_owned(),
+                name: file_name(&path),
+                kind: if is_dir { FsKind::Dir } else { FsKind::File },
+                children: is_dir.then(Vec::new),
+            }
+        })
+        .collect();
+    Ok(sorted(nodes))
+}
+
 fn sorted(mut nodes: Vec<FsNode>) -> Vec<FsNode> {
     nodes.sort_by(|a, b| {
         (a.kind != FsKind::Dir)
@@ -94,6 +114,25 @@ mod tests {
         assert_eq!(src.children.as_ref().unwrap()[1].children, None);
         let target = &tree.children.as_ref().unwrap()[4];
         assert_eq!(names(target), vec!["out.bin"]);
+    }
+
+    #[test]
+    fn list_dir_reads_one_level_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for d in ["src/inner", ".git/objects", "Docs"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["src/b.rs", "README.md", "a.txt"] {
+            std::fs::write(root.join(f), "").unwrap();
+        }
+
+        let nodes = list_dir(root).unwrap();
+        let names: Vec<_> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["Docs", "src", "a.txt", "README.md"]);
+        assert_eq!(nodes[1].children, Some(vec![]));
+        assert_eq!(nodes[2].children, None);
+        assert!(list_dir(&root.join("missing")).is_err());
     }
 
     #[test]

@@ -19,6 +19,10 @@ impl FileSystemRepository for FileSystemRepositoryImpl {
         Ok(fs_walker::walk(Path::new(root)))
     }
 
+    fn list_dir(&self, dir: &str) -> Result<Vec<FsNode>, AppError> {
+        fs_walker::list_dir(Path::new(dir)).map_err(io)
+    }
+
     fn canonicalize(&self, path: &str) -> Result<PathBuf, AppError> {
         // 아직 없는 경로(새 파일)는 존재하는 부모까지 풀고 나머지를 붙인다.
         let path = Path::new(path);

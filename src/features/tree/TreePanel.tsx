@@ -129,8 +129,11 @@ export function TreePanel() {
             {root && !tree && <div className="empty">불러오는 중…</div>}
             {tree && width > 0 && (
               <Tree<FsNode>
+                // 프로젝트가 바뀌면 펼침 상태를 버린다 (펼친 채 남으면 안 읽은 폴더가 빈 채로 열려 있다).
+                key={root}
                 ref={treeApi}
                 data={tree.children ?? []}
+                onToggle={(id) => void vm.ensureDir(id)}
                 idAccessor="path"
                 childrenAccessor={(node) => node.children ?? null}
                 openByDefault={false}

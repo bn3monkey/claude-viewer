@@ -11,9 +11,10 @@ pub struct TreeDeps<'a> {
     pub settings: &'a dyn SettingsRepository,
 }
 
-pub fn read_tree(deps: &TreeDeps, root: &str) -> Result<FsNode, AppError> {
-    ensure_within_project(deps.fs, deps.settings, root)?;
-    deps.fs.list(root)
+/// 폴더 하나의 바로 아래 항목. 트리는 처음에 루트만, 나머지는 펼칠 때 이걸로 읽는다.
+pub fn read_dir(deps: &TreeDeps, dir: &str) -> Result<Vec<FsNode>, AppError> {
+    ensure_within_project(deps.fs, deps.settings, dir)?;
+    deps.fs.list_dir(dir)
 }
 
 pub fn rename(deps: &TreeDeps, path: &str, new_name: &str) -> Result<(), AppError> {
@@ -146,6 +147,16 @@ mod tests {
         fn deps(&self) -> TreeDeps<'_> {
             TreeDeps { fs: &self.fs, settings: &self.settings }
         }
+    }
+
+    #[test]
+    fn read_dir_lists_one_level_inside_the_project_only() {
+        let world = World::new();
+        world.fs.add_file("/p/a.txt");
+        world.fs.add_file("/p/src/deep.rs");
+        let paths: Vec<_> = read_dir(&world.deps(), "/p").unwrap().into_iter().map(|n| n.path).collect();
+        assert_eq!(paths, vec!["/p/a.txt", "/p/docs", "/p/src"]);
+        assert!(matches!(read_dir(&world.deps(), "/outside"), Err(AppError::OutsideProject(_))));
     }
 
     #[test]

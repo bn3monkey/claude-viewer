@@ -1,16 +1,15 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { TextContent } from "../../generated/entity/TextContent";
 import { useFileVersion } from "../../viewmodel/useTreeVM";
 import { readText, useViewerVM, writeText, type ViewerTab } from "../../viewmodel/useViewerVM";
-import { eolOf, handleEditorKey, indentUnitOf, normalizeEol, symbolAtCaret, symbolAtSelection } from "./editing";
+import type { CodeEditorHandle } from "./CodeEditor";
+import { eolOf, indentUnitOf, normalizeEol, symbolAtSelection } from "./editing";
 import { highlight } from "./highlighter";
 import { Markdown } from "./Markdown";
 
 /** 이보다 큰 파일은 구문 강조 없이 보여 준다. */
 const HIGHLIGHT_LIMIT = 400 * 1024;
-/** 타이핑 뒤 이만큼 쉬면 강조를 다시 그린다. 입력 자체는 textarea 가 바로 받는다. */
-const REHIGHLIGHT_DELAY = 150;
-/** theme.css 의 `12px/1.5` 와 `padding: 8px 0`. 편집 중 textarea 가 강조 레이어보다 길어지지 않게 높이를 맞춘다. */
+/** theme.css 의 `12px/1.5` 와 `padding: 8px 0`. 스크롤 위치를 줄 번호로 바꿀 때 쓴다. */
 const LINE_HEIGHT = 18;
 const CODE_PADDING = 16;
 
@@ -66,74 +65,81 @@ function Highlighted({ text, html }: { text: string; html: string | null }) {
   );
 }
 
-const countLines = (text: string) => text.split("\n").length;
+const CodeEditor = lazy(() => import("./CodeEditor"));
+
+/** 긴 줄을 접어서 편집하는 파일. 글을 쓰는 형식은 가로 스크롤이 불편하다. */
+const wrapsLines = (path: string) => /\.(md|markdown|txt)$/i.test(path);
 
 export function SourceView({ tab }: { tab: ViewerTab }) {
   const { path, line, reveal, editing = false, saveNonce = 0 } = tab;
   const { setDirty, goToDefinition } = useViewerVM();
   const code = useRef<HTMLDivElement>(null);
-  const area = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<CodeEditorHandle>(null);
 
-  // 편집 중인 텍스트. 파일을 (다시) 읽으면 그 내용으로 맞춘다.
-  const [text, setText] = useState("");
   const [reload, setReload] = useState(0);
   const [content, setContent] = useText(path, editing && tab.dirty, reload);
-  const indent = useMemo(() => (content ? indentUnitOf(normalizeEol(content.text)) : "    "), [content]);
+  // 편집기에 넘기는 디스크 내용 (줄 끝 LF). 편집 중인 글은 편집기가 갖고 있다.
+  const disk = useMemo(() => (content && !content.binary ? normalizeEol(content.text) : ""), [content]);
+  const indent = useMemo(() => indentUnitOf(disk), [disk]);
   const editable = !!content && !content.binary && !content.truncated;
-  const dirty = editing && editable && text !== normalizeEol(content.text);
-  useEffect(() => {
-    if (content && !content.binary) setText(normalizeEol(content.text));
-  }, [content]);
-  useEffect(() => setDirty(tab.key, dirty), [tab.key, dirty, setDirty]);
+  const inEditor = editing && editable;
+  const onDirty = useCallback((dirty: boolean) => setDirty(tab.key, dirty), [tab.key, setDirty]);
 
-  // 편집을 끝내면 (버린 변경이 있을 수 있으므로) 디스크 내용으로 되돌린다.
-  const wasEditing = useRef(editing);
+  // 화면 맨 위 줄. 읽기 모드와 편집기가 서로 넘겨받아 편집을 켜고 꺼도 보던 자리가 유지된다.
+  const topLine = useRef(1);
   useEffect(() => {
-    if (wasEditing.current && !editing) setReload((n) => n + 1);
+    const body = code.current?.closest(".vbody");
+    if (!body || inEditor) return;
+    const onScroll = () => {
+      topLine.current = Math.floor(Math.max(body.scrollTop - CODE_PADDING / 2, 0) / LINE_HEIGHT) + 1;
+    };
+    body.addEventListener("scroll", onScroll, { passive: true });
+    return () => body.removeEventListener("scroll", onScroll);
+  }, [inEditor, content]);
+
+  // 편집을 끝내면 (버린 변경이 있을 수 있으므로) 디스크 내용으로 되돌리고 보던 줄로 간다.
+  const wasEditing = useRef(editing);
+  useLayoutEffect(() => {
+    if (wasEditing.current && !editing) {
+      setReload((n) => n + 1);
+      const body = code.current?.closest(".vbody");
+      if (body) body.scrollTop = (topLine.current - 1) * LINE_HEIGHT;
+    }
     wasEditing.current = editing;
   }, [editing]);
 
-  // 강조는 타이핑이 멈춘 뒤에 다시 그린다. 읽기 모드에서는 파일 내용 그대로.
-  const [shown, setShown] = useState("");
-  useEffect(() => {
-    if (!content) return;
-    if (!editing) {
-      setShown(content.text);
-      return;
-    }
-    const timer = window.setTimeout(() => setShown(text), REHIGHLIGHT_DELAY);
-    return () => window.clearTimeout(timer);
-  }, [content, editing, text]);
-
+  // 읽기 모드의 구문 강조. 편집 중에는 편집기가 직접 칠한다.
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
-    if (!content || content.binary || shown.length > HIGHLIGHT_LIMIT) {
+    if (inEditor) return;
+    if (!content || content.binary || content.text.length > HIGHLIGHT_LIMIT) {
       setHtml(null);
       return;
     }
     let alive = true;
-    highlight(shown, path).then((h) => alive && setHtml(h));
+    highlight(content.text, path).then((h) => alive && setHtml(h));
     return () => {
       alive = false;
     };
-  }, [content, shown, path]);
+  }, [content, path, inEditor]);
 
-  // 링크로 연 줄을 가운데로 가져오고 강조한다. 구문 강조가 끝나 DOM 이 바뀌면 다시 맞춘다.
+  // 링크로 연 줄을 가운데로 가져오고 강조한다. 구문 강조가 끝나 DOM 이 바뀌면 다시 맞춘다. (편집 중에는 편집기가 한다.)
   useEffect(() => {
     const root = code.current;
-    if (!root || !line) return;
+    if (!root || !line || inEditor) return;
     root.querySelectorAll(".line.target").forEach((el) => el.classList.remove("target"));
     const target = root.querySelectorAll(".line")[line - 1];
     target?.classList.add("target");
     target?.scrollIntoView({ block: "center" });
-  }, [content, html, line, reveal]);
+  }, [content, html, line, reveal, inEditor]);
 
   const save = useCallback(async () => {
-    if (!content || !editable) return;
+    const text = editor.current?.text();
+    if (!content || !editable || text === undefined) return;
     const eol = eolOf(content.text);
     const out = eol === "\n" ? text : text.replace(/\n/g, eol);
     if ((await writeText(path, out)) !== undefined) setContent({ ...content, text: out });
-  }, [content, editable, text, path, setContent]);
+  }, [content, editable, path, setContent]);
 
   // 머리글의 저장 버튼.
   const savedNonce = useRef(saveNonce);
@@ -144,15 +150,11 @@ export function SourceView({ tab }: { tab: ViewerTab }) {
     }
   }, [saveNonce, save]);
 
-  useEffect(() => {
-    if (editing) area.current?.focus();
-  }, [editing]);
-
   // F12: 커서(편집 중) 또는 마지막으로 클릭한 곳(읽기 모드)의 식별자.
   const jump = useCallback(() => {
     const root = code.current;
     if (!root) return false;
-    const symbol = area.current && document.activeElement === area.current ? symbolAtCaret(area.current) : symbolAtSelection(root);
+    const symbol = editor.current?.hasFocus() ? editor.current.symbol() : symbolAtSelection(root);
     if (!symbol) return false;
     void goToDefinition(path, symbol.name, symbol.line);
     return true;
@@ -174,42 +176,26 @@ export function SourceView({ tab }: { tab: ViewerTab }) {
   if (!content) return <div className="empty">불러오는 중…</div>;
   if (content.binary) return <div className="empty">텍스트로 볼 수 없는 파일입니다.</div>;
   return (
-    <div className={`code ${editing ? "editing" : ""}`} ref={code} onClick={onClick}>
+    <div className={`code ${inEditor ? "editing" : ""}`} ref={code} onClick={onClick}>
       <Notice content={content} editing={editing} />
-      <div className="layers" style={editing ? { minHeight: countLines(text) * LINE_HEIGHT + CODE_PADDING } : undefined}>
-        <Highlighted text={shown} html={html} />
-        {editing && editable && (
-          <textarea
-            ref={area}
-            className="edit-layer"
-            value={text}
-            wrap="off"
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyS") {
-                e.preventDefault();
-                void save();
-              } else if (handleEditorKey(e, indent)) {
-                e.preventDefault();
-              }
-            }}
-            // textarea 가 스스로 스크롤하면 아래 강조 레이어와 어긋난다. 바깥 본문이 대신 스크롤한다.
-            onScroll={(e) => {
-              const self = e.currentTarget;
-              const body = self.closest(".vbody");
-              if (body && (self.scrollTop || self.scrollLeft)) {
-                body.scrollTop += self.scrollTop;
-                body.scrollLeft += self.scrollLeft;
-                self.scrollTop = 0;
-                self.scrollLeft = 0;
-              }
-            }}
+      {inEditor ? (
+        <Suspense fallback={null}>
+          <CodeEditor
+            ref={editor}
+            path={path}
+            value={disk}
+            indent={indent}
+            wrap={wrapsLines(path)}
+            line={line}
+            reveal={reveal}
+            topLine={topLine}
+            onDirty={onDirty}
+            onSave={() => void save()}
           />
-        )}
-      </div>
+        </Suspense>
+      ) : (
+        <Highlighted text={content.text} html={html} />
+      )}
     </div>
   );
 }

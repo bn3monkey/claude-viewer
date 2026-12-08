@@ -1,28 +1,29 @@
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
-use super::{EVENT_FILES_CHANGED, EVENT_TREE_CHANGED};
+use super::EVENT_FILES_CHANGED;
 use crate::domain::entity::{AppError, FsNode};
 use crate::domain::usecase::tree;
 use crate::presentation::state::AppState;
 
-/// 트리를 읽고, 이 프로젝트를 감시해 바뀌면 `fs://changed` 로 바뀐 경로를, `tree://changed` 로 새 트리를 보낸다.
+/// 루트 바로 아래만 읽고, 이 프로젝트를 감시해 바뀌면 `fs://changed` 로 바뀐 경로를 보낸다.
+/// 트리는 그 경로를 보고 이미 읽어 둔 폴더만 `tree_read_dir` 로 다시 읽는다.
 #[tauri::command(async)]
-pub fn tree_read(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<FsNode, AppError> {
-    let node = tree::read_tree(&state.tree_deps(), &root)?;
+pub fn tree_read(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<Vec<FsNode>, AppError> {
+    let nodes = tree::read_dir(&state.tree_deps(), &root)?;
     let handle = app.clone();
-    let watched_root = root.clone();
     let guard = state.fs.watch(
         &root,
         Box::new(move |paths| {
             let _ = handle.emit(EVENT_FILES_CHANGED, paths);
-            let state = handle.state::<AppState>();
-            if let Ok(node) = tree::read_tree(&state.tree_deps(), &watched_root) {
-                let _ = handle.emit(EVENT_TREE_CHANGED, node);
-            }
         }),
     );
     *state.tree_watch.lock().unwrap() = guard.ok();
-    Ok(node)
+    Ok(nodes)
+}
+
+#[tauri::command(async)]
+pub fn tree_read_dir(state: State<'_, AppState>, dir: String) -> Result<Vec<FsNode>, AppError> {
+    tree::read_dir(&state.tree_deps(), &dir)
 }
 
 #[tauri::command(async)]
